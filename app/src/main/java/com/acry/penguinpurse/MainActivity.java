@@ -43,10 +43,12 @@ import java.time.format.DateTimeFormatter;
 import java.time.temporal.WeekFields;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.TreeMap;
 
 public class MainActivity extends Activity {
     private static final int BLUE = Color.rgb(219, 243, 255);
@@ -410,7 +412,11 @@ public class MainActivity extends Activity {
         addMascotHeader("Stats", R.drawable.penguin_travel, "Charts: because vibes are not accounting.");
         YearMonth now = YearMonth.now();
         Summary month = summaryForMonth(now);
-        content.addView(kpiRow("This month", month));
+        LinearLayout thisMonth = kpiRow("This month", month);
+        Button monthHistory = pill("📅 Month by month — 逐個月睇");
+        monthHistory.setOnClickListener(v -> showMonthlyHistory());
+        thisMonth.addView(monthHistory);
+        content.addView(thisMonth);
         BarChartView weekly = new BarChartView(this);
         weekly.setData(lastSevenDays(), settings.baseCurrency);
         content.addView(section("Daily"));
@@ -437,6 +443,80 @@ public class MainActivity extends Activity {
         Button csv = pill("Export report CSV");
         csv.setOnClickListener(v -> exportText("penguin_report.csv", "text/csv", reportCsv()));
         content.addView(csv);
+    }
+
+    /** 逐個月 income / expense / net 一覽,撳某個月再睇分類細項。 */
+    private void showMonthlyHistory() {
+        Map<String, double[]> agg = new TreeMap<>(Collections.reverseOrder());
+        for (FinanceRecord r : dao.allRecords()) {
+            String m = monthOf(r.date);
+            if (m.length() != 7) continue;
+            double[] v = agg.get(m);
+            if (v == null) { v = new double[2]; agg.put(m, v); }
+            if ("income".equals(r.type)) v[0] += r.amount;
+            else if ("expense".equals(r.type)) v[1] += r.amount;
+        }
+        YearMonth current = YearMonth.now();
+        for (int i = 0; i < 60; i++) {
+            YearMonth ym = current.minusMonths(i);
+            if (!agg.containsKey(ym.toString())) agg.put(ym.toString(), new double[2]);
+        }
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        list.setPadding(dp(16), dp(8), dp(16), dp(8));
+        double totalIn = 0, totalEx = 0;
+        for (Map.Entry<String, double[]> e : agg.entrySet()) {
+            final YearMonth ym = YearMonth.parse(e.getKey());
+            double in = e.getValue()[0], ex = e.getValue()[1];
+            totalIn += in; totalEx += ex;
+            boolean empty = in == 0 && ex == 0;
+            LinearLayout rowV = new LinearLayout(this);
+            rowV.setOrientation(LinearLayout.VERTICAL);
+            rowV.setPadding(0, dp(9), 0, dp(9));
+            String title = e.getKey() + (e.getKey().equals(current.toString()) ? "  ◀ this month" : "");
+            rowV.addView(text(title, 16, empty ? Color.GRAY : DEEP, true));
+            rowV.addView(text("Income " + settings.baseCurrency + money(in) + " · Expense " + settings.baseCurrency + money(ex)
+                    + " · Net " + settings.baseCurrency + money(in - ex), 13, empty ? Color.GRAY : (in - ex >= 0 ? OK : WARN), false));
+            if (!empty) rowV.setOnClickListener(v -> showMonthDetail(ym));
+            list.addView(rowV);
+        }
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.VERTICAL);
+        head.setPadding(dp(16), dp(12), dp(16), dp(6));
+        head.addView(text("All time", 15, DEEP, true));
+        head.addView(text("Income " + settings.baseCurrency + money(totalIn) + " · Expense " + settings.baseCurrency + money(totalEx)
+                + " · Net " + settings.baseCurrency + money(totalIn - totalEx), 14, totalIn - totalEx >= 0 ? OK : WARN, false));
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.addView(head);
+        box.addView(list);
+        ScrollView sv = new ScrollView(this);
+        sv.addView(box);
+        new AlertDialog.Builder(this)
+                .setTitle("Month by month")
+                .setView(sv)
+                .setPositiveButton("Close", null)
+                .show();
+    }
+
+    private void showMonthDetail(YearMonth ym) {
+        Summary s = summaryForMonth(ym);
+        StringBuilder sb = new StringBuilder();
+        sb.append("Income   ").append(settings.baseCurrency).append(money(s.income)).append("\n");
+        sb.append("Expense  ").append(settings.baseCurrency).append(money(s.expense)).append("\n");
+        sb.append("Net      ").append(settings.baseCurrency).append(money(s.net)).append("\n");
+        Map<String, Double> cat = categoryExpenseMap(ym);
+        if (cat.isEmpty()) {
+            sb.append("\nNo expenses recorded.");
+        } else {
+            List<Map.Entry<String, Double>> es = new ArrayList<>(cat.entrySet());
+            es.sort((p, q) -> Double.compare(q.getValue(), p.getValue()));
+            sb.append("\nExpense by category:\n");
+            for (Map.Entry<String, Double> x : es) {
+                sb.append("· ").append(x.getKey()).append("  ").append(settings.baseCurrency).append(money(x.getValue())).append("\n");
+            }
+        }
+        new AlertDialog.Builder(this).setTitle(ym.toString()).setMessage(sb.toString()).setPositiveButton("Close", null).show();
     }
 
     private void showBudget() {
